@@ -16,12 +16,13 @@ import animacion  # noqa: E402
 import barra  # noqa: E402
 import idiomas  # noqa: E402
 import seguimiento  # noqa: E402
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt  # noqa: E402
-from PyQt6.QtGui import QGuiApplication, QMouseEvent  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt  # noqa: E402
+from PyQt6.QtGui import QGuiApplication, QMouseEvent, QShowEvent  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 m = barra.m
 MUESCA = QRectF(300, 0, 186, 32)
+CHICA = 186 + 2 * barra.ENVUELVE  # trabajando, rodea la muesca
 AREA = QRect(0, 32, 800, 768)
 
 
@@ -105,7 +106,7 @@ class Arrastre(unittest.TestCase):
         self.assertIsNotNone(b.gota)  # todavía subiendo
         self.avanzar()
         self.assertEqual((b.borde, b.muesca, b.arrastrando, b.gota), ("muesca", MUESCA, False, None))
-        self.assertEqual(b.rect_cuerpo().translated(QPointF(b.pos())), QRectF(300, 0, 186, 32 + barra.ASOMA))
+        self.assertEqual(b.rect_cuerpo().translated(QPointF(b.pos())), QRectF(300 - barra.ENVUELVE, 0, CHICA, 32 + barra.ASOMA))
         disco = m.cargar_config()["barra"]
         self.assertEqual((disco["donde"], disco["lugares"]), ("muesca", lugares))  # y se acuerda de dónde flotaba
         self.assertEqual(b.isla, disco)  # la memoria igual que el disco: al releerlo no se vuelve a acomodar
@@ -256,7 +257,7 @@ class Arrastre(unittest.TestCase):
         self.mouse(b, QEvent.Type.MouseButtonPress, desde)
         self.mouse(b, QEvent.Type.MouseMove, QPointF(393, 700))
         self.avanzar()
-        with mock.patch.object(b, "repintar") as repintar:
+        with mock.patch.object(b, "marcar") as repintar:
             b.soltar(QPointF(393, 700))
         self.assertEqual(repintar.call_count, 1)
 
@@ -372,16 +373,18 @@ class Arrastre(unittest.TestCase):
         self.assertEqual(self.pasos(b), ["junta", "sube", ""])
         self.assertEqual((b.r_alto.x, b.r_ancho.x, b.r_brote.x), (32, 186, 0.0))
 
-    def test_al_empezar_y_terminar_claude_tambien(self):
+    def test_al_empezar_y_terminar_claude_la_rodea_de_una(self):
         b = self.isla("muesca", trabajando=False)
         self.avanzar()
         b.trabajando = b.sesiones[0]["trabajando"] = True
         b.medir()
-        self.assertEqual(self.pasos(b), ["cae", ""])
-        self.assertEqual((b.r_alto.x, b.r_ancho.x), (32 + barra.ASOMA, 186))
+        self.assertEqual(self.pasos(b), [""])  # de una: la muesca crece y la rodea
+        self.assertEqual((b.r_alto.x, b.r_ancho.x), (32 + barra.ASOMA, CHICA))
         b.trabajando = b.sesiones[0]["trabajando"] = False
         b.medir()
-        self.assertEqual(self.pasos(b), ["junta", "sube", ""])
+        self.assertTrue(b.tragando)
+        self.assertEqual(self.pasos(b), [""])
+        self.assertEqual((b.r_alto.x, b.r_ancho.x, b.tragando), (32, 186, False))
 
     def test_con_claude_trabajando_los_ojos_se_cambian_por_el_aviso(self):
         b = self.isla("muesca")
@@ -410,6 +413,290 @@ class Arrastre(unittest.TestCase):
                     self.callar(b)
                     self.avanzar()
                     self.assertEqual((b.brote, b.r_brote.x, b.r_alto.x), ("", 0.0, alto))
+
+    def test_si_se_va_antes_de_asomar_no_queda_trabada(self):
+        for cuadros in range(4):
+            with self.subTest(cuadros=cuadros):
+                b = self.isla("muesca", trabajando=False)
+                self.avanzar()
+                self.avisar(b)
+                self.avanzar(cuadros)
+                self.callar(b)
+                self.pasos(b)
+                self.assertEqual((b.brote, b.r_brote.x, b.r_alto.x, b.r_ancho.x), ("", 0.0, 32, 186))
+
+    def test_la_lista_se_abre_en_un_solo_movimiento(self):
+        b = self.isla("muesca", trabajando=False)
+        self.avanzar()
+        b.abrir(True)
+        anchos = []
+        for _ in range(24):
+            anchos.append(b.forma().boundingRect().width())
+            self.avanzar(1)
+            self.assertEqual(b.brote, "")
+        crece = anchos[:anchos.index(max(anchos)) + 1]
+        self.assertEqual(crece, sorted(crece))  # nunca se afina primero
+        self.assertGreater(b.lista_en_muesca()[1], 0.97)  # a los 0,4 s ya está entera
+        self.avanzar()
+        self.assertEqual((b.r_ancho.x, b.r_brote.x), (barra.ANCHO_ABIERTA, 0.0))
+        b.abrir(False)
+        self.assertEqual(self.pasos(b), [""])
+        self.assertEqual((b.r_alto.x, b.r_ancho.x), (32, 186))
+
+    def test_abriendo_la_lista_los_ojos_son_siempre_los_mismos(self):
+        for trabajando in (False, True):
+            with self.subTest(trabajando=trabajando):
+                b = self.isla("muesca", trabajando)
+                self.avanzar()
+                lugares = []
+                with mock.patch.object(barra.ojos, "pintar",
+                                       lambda p, c, *_: lugares.append((p.opacity(), p.transform().map(c)))):
+                    for abrir in (True, False):
+                        b.abrir(abrir)
+                        for _ in range(45):
+                            self.avanzar(1)
+                            antes = len(lugares)
+                            b.grab()
+                            self.assertLessEqual(len(lugares) - antes, 1)  # nunca dos pares a la vez
+                self.assertGreater(min(o for o, _ in lugares), 0.99)       # ni se apagan
+                escala = b.devicePixelRatioF()
+                salto = max((d - a).manhattanLength() for (_, a), (_, d) in zip(lugares, lugares[1:])) / escala
+                self.assertLess(salto, 45)  # viajan: no saltan
+
+    def test_al_cerrarse_con_claude_trabajando_no_se_achica_de_mas(self):
+        b = self.isla("muesca")
+        b.abrir(True)
+        self.avanzar()
+        b.abrir(False)
+        for _ in range(120):
+            self.avanzar(1)
+            self.assertGreaterEqual(b.r_ancho.x, CHICA - 0.5)
+            self.assertGreaterEqual(b.r_alto.x, 32 + barra.ASOMA - 0.5)
+
+    def vivir(self, b, cuadros=200):
+        """Cada cuadro, con su reloj: por dónde va la panza."""
+        olas = []
+        for i in range(cuadros):
+            b.fase = i / 60
+            b.vivir()
+            self.avanzar(1)
+            olas.append(b.ola())
+        return olas
+
+    def test_trabajando_en_la_muesca_se_mece(self):
+        b = self.isla("muesca")
+        self.avanzar()
+        olas = self.vivir(b, 500)
+        for lado in (0, 1):
+            alturas = [ola[lado] for ola in olas[200:]]
+            self.assertGreater(max(alturas) - min(alturas), 4)
+            self.assertLess(max(abs(d - a) for a, d in zip(alturas, alturas[1:])), 0.3)  # suave: no vibra
+        self.assertEqual(len(b.forma().toSubpathPolygons()), 1)
+        b.sesiones[0]["trabajando"] = b.trabajando = False  # y al terminar se aquieta
+        b.medir()
+        self.assertEqual(self.vivir(b)[-1], (0.0, 0.0))
+
+    def test_quieta_si_no_se_quiere_movimiento(self):
+        with mock.patch.object(animacion, "_reducir", True):
+            b = self.isla("muesca")
+            self.avanzar()
+            self.assertEqual(set(self.vivir(b)), {(0.0, 0.0)})
+
+    def test_late_cuando_claude_pasa_a_otra_herramienta(self):
+        b = self.isla("muesca")
+        self.avanzar()
+        b.grab()  # elige de quién es el nombre
+        self.vivir(b)
+        self.assertFalse(b.r_latido.moviendose)
+        b.sesiones[0]["herramienta"] = "Edit"
+        b.vivir()
+        self.assertTrue(b.r_latido.moviendose)
+        self.avanzar()
+        b.sesiones[0]["herramienta"] = "Bash"
+        b.vivir()
+        self.assertFalse(b.r_latido.moviendose)  # muy seguido, no: cansaría
+
+    def test_sin_ojos_el_punto_no_queda_sobre_la_lista(self):
+        b = self.isla("muesca", ojos=False)
+        b.abrir(True)
+        self.avanzar()
+        with mock.patch.object(b, "pintar_ojos") as pintar:
+            b.grab()
+        pintar.assert_not_called()
+
+    def test_con_la_lista_abierta_lo_que_llega_no_se_encima(self):
+        def pedir(b):
+            b.mostrar_pedido({"clave": "x", "pid": 1, "etiqueta": "npm", "herramienta": "Bash", "detalle": "npm i", "sonido": "",
+                              "segundos": 60, "proyecto": "p", "sesion": "a"})
+            b.r_pedido.ir_a(1.0)
+            b.medir()
+
+        for llega in (self.avisar, pedir):
+            for cuadros in (24, 120):
+                with self.subTest(llega=llega.__name__, cuadros=cuadros):
+                    b = self.isla("muesca")
+                    self.avanzar()
+                    b.abrir(True)
+                    self.avanzar(cuadros)
+                    llega(b)
+                    vistos = []
+                    with mock.patch.object(barra.ojos, "pintar", lambda p, *_: vistos.append(p.opacity())):
+                        for _ in range(60):
+                            self.avanzar(1)
+                            b.medir()
+                            vistos.clear()
+                            b.grab()
+                            self.assertLessEqual(sum(o > 0.1 for o in vistos), 1)
+
+    def test_con_muchas_filas_no_se_corta_de_la_muesca(self):
+        b = self.isla("muesca", trabajando=False, filas=8)
+        b.sesiones = [dict(b.sesiones[0], id=str(i)) for i in range(8)]
+        b.medir()
+        self.avanzar()
+        b.abrir(True)
+        self.assertEqual(self.pasos(b), [""])
+
+    def test_lo_que_se_toca_mientras_crece_es_lo_que_se_ve(self):
+        b = self.isla("muesca", trabajando=False)
+        self.avanzar()
+        b.abrir(True)
+        self.avanzar()
+        b.grab()
+        medio, ajustes = QPointF(b.rect_cuerpo().center().x(), 32), b.boton_ajustes.center()
+        self.assertEqual(b.que_hay_en(ajustes), ("ajustes", ""))
+        with mock.patch.object(b, "lista_en_muesca", lambda: (medio, 0.88)):
+            self.assertEqual(b.que_hay_en(medio + (ajustes - medio) * 0.88), ("ajustes", ""))
+        with mock.patch.object(b, "lista_en_muesca", lambda: (medio, 0.7)):
+            self.assertIsNone(b.que_hay_en(ajustes))
+
+    def test_arrastrarla_mira_el_mouse_de_verdad(self):
+        """macOS: la posición que trae el evento se corre con la ventana (ver ventanas.mouse_en_pantalla)."""
+        b = self.isla("muesca")
+        self.avanzar()
+        real = [QPointF(393, 45)]
+        with mock.patch.object(barra.ventanas, "mouse_en_pantalla", lambda _evento: QPointF(real[0])):
+            self.mouse(b, QEvent.Type.MouseButtonPress, real[0])
+            for y in (120, 260, 400):
+                real[0] = QPointF(393, y)
+                self.mouse(b, QEvent.Type.MouseMove, QPointF(393, y * 5))  # lo que diría el evento
+            self.avanzar()
+            centro = b.rect_cuerpo().center() + QPointF(b.pos())
+            self.assertLess((centro - real[0]).manhattanLength(), 2)
+            self.mouse(b, QEvent.Type.MouseButtonRelease, QPointF(393, 9000))
+        self.avanzar()
+        self.assertEqual(b.borde, "arriba")
+
+    def test_mientras_se_ve_la_muesca_dibujada_la_ventana_no_se_mueve(self):
+        """macOS corre la ventana antes de mostrar lo que se pintó: la muesca se veía caer detrás de la pastilla."""
+        for abierta in (False, True):
+            b = self.isla("muesca")
+            self.avanzar()
+            if abierta:
+                b.abrir(True)
+                self.avanzar()
+            quieta = b.pos()
+            b.empezar_arrastre(QPointF(393, 45))
+            for y in range(50, 420, 30):
+                b.arrastrar(QPointF(393, y))
+                self.avanzar(1)
+                self.assertTrue(b.junto_a_la_muesca)
+                self.assertEqual(b.pos(), quieta, (abierta, y))
+            b.arrastrar(QPointF(393, 420))
+            self.avanzar()
+            self.assertFalse(b.junto_a_la_muesca)
+            self.assertLess((b.rect_cuerpo().center() + QPointF(b.pos()) - QPointF(393, 420)).manhattanLength(), 2)
+            # Ya lejos, la que se mueve es la ventana, y adentro no cambia nada.
+            adentro, antes = b.rect_cuerpo(), b.pos()
+            b.arrastrar(QPointF(433, 480))
+            self.assertEqual(b.rect_cuerpo(), adentro)
+            self.assertEqual(b.pos() - antes, QPoint(40, 60))
+            b.soltar(QPointF(433, 480))
+            self.avanzar()
+
+    def test_de_costado_la_pastilla_entra_siempre_en_la_ventana(self):
+        b = self.isla("muesca")
+        self.avanzar()
+        b.empezar_arrastre(QPointF(393, 45))
+        quieta, corrio = b.pos(), False
+        for x in list(range(393, 800, 20)) + list(range(800, 20, -40)) + list(range(20, 393, 20)):
+            b.arrastrar(QPointF(x, 50))
+            self.avanzar(1)
+            corrio = corrio or b.pos() != quieta
+            self.assertTrue(QRectF(b.rect()).adjusted(0, -50, 0, 0).contains(b.rect_cuerpo()), x)
+            b.grab()
+        self.assertTrue(corrio)
+        self.avanzar()
+        b.soltar(QPointF(393, 50))
+        self.avanzar()
+        self.assertEqual(b.borde, "muesca")
+
+    def negro(self, b, filas):
+        """Qué se pintó (opacidad) en esas filas de la pantalla, a lo ancho de la muesca."""
+        foto, n = b.grab().toImage(), MUESCA.translated(-QPointF(b.pos()))
+        escala = foto.devicePixelRatio()
+        foto.fill(0)
+        b.render(foto, flags=QWidget.RenderFlag.DrawChildren)
+        return [foto.pixelColor(round((n.left() + x) * escala), round((n.top() + y) * escala)).alpha()
+                for y in filas if n.top() + y >= 0 for x in range(2, 186, 7)]
+
+    def test_sin_puente_no_queda_nada_de_la_muesca(self):
+        """La de verdad ya es negra: de la dibujada se veía el borde, una línea negra debajo de la muesca."""
+        filas = (1, 12, 24, 30, 31, 32, 34)
+        b = self.isla("muesca")
+        self.avanzar()
+        b.empezar_arrastre(QPointF(393, 45))
+        b.arrastrar(QPointF(393, 75))
+        self.avanzar(40)
+        self.assertEqual(set(self.negro(b, (1, 12, 24))), {255})  # unidas, es una sola forma
+        for hasta, cuadros in ((420, 12), (420, 20), (420, 60)):  # lejos, apenas llega y más tarde
+            b.arrastrar(QPointF(393, hasta))
+            self.avanzar(cuadros)
+            self.assertEqual(set(self.negro(b, filas)), {0}, cuadros)
+        b.arrastrar(QPointF(393, 50))
+        self.avanzar()
+        b.arrastrar(QPointF(393, 300))
+        self.avanzar(1)
+        b.soltar(QPointF(393, 300))  # de un tirón: la ventana vuelve deslizándose
+        for _ in range(8):
+            self.assertEqual(max(self.negro(b, filas), default=0), 0)
+            self.avanzar(1)
+        self.avanzar()
+
+    def test_si_llega_un_permiso_arrastrandola_entra_entera(self):
+        for x in (200, 600):
+            b = self.isla("muesca")
+            self.avanzar()
+            b.empezar_arrastre(QPointF(393, 45))
+            for paso in range(1, 11):
+                b.arrastrar(QPointF(393 + (x - 393) * paso / 10, 45 + 35 * paso))
+                self.avanzar(1)
+            self.avanzar()
+            b.mostrar_pedido({"clave": "x", "pid": 1, "etiqueta": "npm run build:produccion", "herramienta": "Bash",
+                              "detalle": "npm run build:produccion", "sonido": "", "proyecto": "p", "chat": "c",
+                              "vence": 9e9, "creado": 0})
+            b.medir()
+            for _ in range(60):
+                self.avanzar(1)
+                self.assertTrue(QRectF(b.rect()).contains(b.rect_cuerpo()), b.rect_cuerpo())
+            centro = b.rect_cuerpo().center() + QPointF(b.pos())
+            self.assertLess((centro - QPointF(x, 395)).manhattanLength(), 2)
+            b.soltar(QPointF(x, 395))
+            self.avanzar()
+
+    @unittest.skipUnless(m.MAC, "solo macOS deja agarrar el borde de una ventana sin marco")
+    def test_la_ventana_no_se_puede_agrandar_ni_achicar(self):
+        """Tirando de la muesca con el mouse de verdad, macOS agarraba el borde de arriba: la muesca entera quedaba en el
+        medio de la pantalla."""
+        b = self.isla("muesca")
+        self.assertEqual(b.minimumSize(), b.size())
+        self.assertEqual(b.maximumSize(), b.size())
+
+    def test_al_mostrarse_le_saca_los_bordes_a_la_ventana(self):
+        """El tamaño fijo de Qt no alcanza: macOS la deja achicar igual si no se le saca la marca a la ventana nativa."""
+        b = self.isla("muesca")
+        with mock.patch.object(barra.ventanas, "sin_bordes_que_agarrar") as sacar:
+            b.showEvent(QShowEvent())
+        sacar.assert_called_once_with(b)
 
     def test_un_permiso_no_espera_a_la_gota(self):
         b = self.isla("muesca")

@@ -8,13 +8,16 @@ and the project uses [semantic versioning](https://semver.org/).
 ### Added
 
 - **The island can live in the MacBook's notch**, by [@rantagada](https://github.com/rantagada)
-  ([#38](https://github.com/Marescaa/wavemascot/pull/38)): hidden behind it while nothing runs, with the eyes and the
-  chat's name peeking out while Claude works, and the list, permissions and notifications opening below. Drag the island to
-  the notch and they merge like two drops of water; pull from the notch to take it out. Alerts drip out of it the same way,
-  and it swallows them when they are done. Or pick it in Settings, under **Position**. Only on Macs with a notch.
+  ([#38](https://github.com/Marescaa/wavemascot/pull/38)): hidden behind it while nothing runs, and wrapped
+  around it while Claude works, with the eyes and the chat's name below, gently swaying like liquid. The list,
+  permissions and notifications open from there. Drag the island to the notch and they merge like two drops of water;
+  pull from the notch to take it out. Alerts drip out of it the same way, and it swallows them when they are done. Or
+  pick it in Settings, under **Position**. Only on Macs with a notch.
+- **WaveMascot in French**: pick it in Settings, under General.
 
 ### Changed
 
+- **The language picker takes one row**: it shows your language, and the rest open right below it.
 - **A new look for the "new version" card**: what's new in short lines, a full-width button and a progress bar while it
   downloads.
 
@@ -23,6 +26,13 @@ and the project uses [semantic versioning](https://semver.org/).
 - "Update now" no longer gets cut off on that card.
 - **Updates on Windows are only installed if their checksum is there and matches**: a release without `SHA256SUMS.txt`, or
   without a line for the installer, used to be installed unchecked.
+- On Windows, the island no longer disappears when something is full screen on another monitor, like a remote desktop
+  ([#53](https://github.com/Marescaa/wavemascot/issues/53)).
+- On Mac, dragging the island fast no longer sends it flying off the screen: it stays under the mouse.
+- Token counts use a decimal comma in every language but English, as in your weekly recap.
+- Titles in Projects no longer get cut off in a narrow window in Spanish, Turkish and French.
+- **The log no longer keeps the text of your messages, the answers, commands or chat titles**: it says which tool asked
+  for permission and how long each summary was.
 
 ## [1.5.1] - 2026-12-30
 
